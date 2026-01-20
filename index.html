@@ -3,32 +3,38 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>譜面メモカメラ</title>
+  <title>譜面メモカメラ（履歴10件）</title>
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 16px; }
     .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
     .card { border:1px solid #ddd; border-radius:12px; padding:12px; margin-bottom:12px; }
     video, img { width: min(560px, 100%); border-radius:12px; background:#000; }
     button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; }
-    label { display:flex; gap:8px; align-items:center; }
     .muted { color:#666; font-size:13px; }
     #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
     #flash.on { opacity:.85; }
+    #history img { width: 96px; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
+    .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
   </style>
 </head>
 <body>
-  <h1>譜面メモカメラ</h1>
+  <h1>譜面メモカメラ（履歴10件）</h1>
   <p class="muted">※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。</p>
 
   <div class="card">
     <div class="row">
-      <input id="title" placeholder="曲名/案件名（例：Episode3_追い込み）" style="flex:1; min-width: 220px;" />
+      <input id="title" placeholder="曲名/案件名（例：DRAMA_X_ep03_CUE12）" style="flex:1; min-width: 220px;" />
       <input id="page" placeholder="ページ/テイク（例：p02）" style="width:140px;" />
       <select id="mode">
         <option value="bw" selected>白黒くっきり</option>
         <option value="color">カラー</option>
       </select>
+      <span class="pill">
+        実解像度：
+        <strong id="res">---</strong>
+      </span>
     </div>
+
     <div class="row" style="margin-top:10px;">
       <button id="startBtn">カメラ開始</button>
       <button id="shotBtn" disabled>撮影→保存</button>
@@ -50,6 +56,12 @@
     </div>
   </div>
 
+  <div class="card">
+    <h2 style="margin:0 0 8px;">最近の撮影（最大10件）</h2>
+    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+    <p class="muted" style="margin:8px 0 0;">サムネをタップすると、上のプレビューとダウンロード対象が切り替わります。</p>
+  </div>
+
   <div id="flash"></div>
 
 <script>
@@ -58,6 +70,7 @@
   const preview = document.getElementById('preview');
   const download = document.getElementById('download');
   const flash = document.getElementById('flash');
+  const resEl = document.getElementById('res');
 
   const startBtn = document.getElementById('startBtn');
   const shotBtn  = document.getElementById('shotBtn');
@@ -66,6 +79,10 @@
   const titleEl = document.getElementById('title');
   const pageEl  = document.getElementById('page');
   const modeEl  = document.getElementById('mode');
+
+  const historyEl = document.getElementById('history');
+  const history = [];
+  const MAX_HISTORY = 10;
 
   let stream = null;
 
@@ -88,9 +105,16 @@
     return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   }
 
+  function updateResolutionBadge() {
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!w || !h) { resEl.textContent = '---'; return; }
+    const mp = (w * h) / 1_000_000;
+    resEl.textContent = `${w}×${h}（約${mp.toFixed(1)}MP）`;
+  }
+
   async function startCamera() {
     try {
-      // 背面カメラ + できるだけ高解像度寄り
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: "environment" },
@@ -100,9 +124,15 @@
         audio: false
       });
       video.srcObject = stream;
+
       startBtn.disabled = true;
       shotBtn.disabled = false;
       stopBtn.disabled = false;
+
+      // 解像度は metadata ロード後に確定
+      video.onloadedmetadata = () => {
+        updateResolutionBadge();
+      };
     } catch (e) {
       console.error(e);
       alert('カメラを開始できませんでした。権限やHTTPS環境をご確認ください。');
@@ -113,30 +143,54 @@
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
     video.srcObject = null;
+
     startBtn.disabled = false;
     shotBtn.disabled = true;
     stopBtn.disabled = true;
+
+    resEl.textContent = '---';
   }
 
   function applyBW(ctx, w, h) {
     const img = ctx.getImageData(0,0,w,h);
     const d = img.data;
 
-    // ざっくり「譜面向け」：グレースケール→コントラスト強め
-    // コントラスト係数（1.0=そのまま、1.4くらいでくっきり）
     const contrast = 1.45;
     const factor = (259 * (contrast*255 + 255)) / (255 * (259 - contrast*255));
 
     for (let i=0; i<d.length; i+=4) {
       const r=d[i], g=d[i+1], b=d[i+2];
-      let y = 0.2126*r + 0.7152*g + 0.0722*b; // 輝度
-      // コントラスト
+      let y = 0.2126*r + 0.7152*g + 0.0722*b;
       y = factor * (y - 128) + 128;
       y = Math.max(0, Math.min(255, y));
       d[i]=d[i+1]=d[i+2]=y;
-      // alphaはそのまま
     }
     ctx.putImageData(img,0,0);
+  }
+
+  function setCurrent(dataUrl, filename) {
+    preview.src = dataUrl;
+    download.href = dataUrl;
+    download.download = filename;
+    download.style.display = 'inline-block';
+    download.textContent = `ダウンロード：${filename}`;
+  }
+
+  function renderHistory() {
+    historyEl.innerHTML = '';
+    history.forEach(item => {
+      const img = document.createElement('img');
+      img.src = item.dataUrl;
+      img.title = item.filename;
+      img.onclick = () => setCurrent(item.dataUrl, item.filename);
+      historyEl.appendChild(img);
+    });
+  }
+
+  function addToHistory(dataUrl, filename) {
+    history.unshift({ dataUrl, filename });
+    if (history.length > MAX_HISTORY) history.pop();
+    renderHistory();
   }
 
   async function takePhoto() {
@@ -156,16 +210,13 @@
     if (modeEl.value === 'bw') applyBW(ctx, w, h);
 
     const dataUrl = canvas.toDataURL('image/png');
-    preview.src = dataUrl;
 
     const t = sanitize(titleEl.value || 'memo');
     const p = sanitize(pageEl.value || '');
     const name = `${timestamp()}_${t}${p ? '_' + p : ''}.png`;
 
-    download.href = dataUrl;
-    download.download = name;
-    download.style.display = 'inline-block';
-    download.textContent = `ダウンロード：${name}`;
+    setCurrent(dataUrl, name);
+    addToHistory(dataUrl, name);
   }
 
   startBtn.addEventListener('click', startCamera);
