@@ -3,23 +3,33 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>譜面メモカメラ（履歴10件）</title>
+  <title>譜面メモカメラ（履歴20件 + ZIP保存）</title>
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 16px; }
     .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
     .card { border:1px solid #ddd; border-radius:12px; padding:12px; margin-bottom:12px; }
     video, img { width: min(560px, 100%); border-radius:12px; background:#000; }
-    button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; }
+    button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; background:#fff; }
+    button:disabled { opacity:.5; }
     .muted { color:#666; font-size:13px; }
     #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
     #flash.on { opacity:.85; }
-    #history img { width: 96px; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
     .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
+    /* サムネを小さく */
+    #history img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
+    #history .thumbwrap { position: relative; }
+    #history .del {
+      position:absolute; top:-6px; right:-6px;
+      width:20px; height:20px; border-radius:999px;
+      border:1px solid #ddd; background:#fff; cursor:pointer;
+      display:flex; align-items:center; justify-content:center;
+      font-size:12px; line-height:1;
+    }
   </style>
 </head>
 <body>
-  <h1>譜面メモカメラ（履歴10件）</h1>
-  <p class="muted">※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。</p>
+  <h1>譜面メモカメラ（履歴20件 + ZIP保存）</h1>
+  <p class="muted">※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。ZIP作成は端末性能によって少し時間がかかることがあります。</p>
 
   <div class="card">
     <div class="row">
@@ -29,16 +39,14 @@
         <option value="bw" selected>白黒くっきり</option>
         <option value="color">カラー</option>
       </select>
-      <span class="pill">
-        実解像度：
-        <strong id="res">---</strong>
-      </span>
+      <span class="pill">実解像度：<strong id="res">---</strong></span>
     </div>
 
     <div class="row" style="margin-top:10px;">
       <button id="startBtn">カメラ開始</button>
       <button id="shotBtn" disabled>撮影→保存</button>
       <button id="stopBtn" disabled>停止</button>
+      <button id="zipBtn" disabled>履歴をZIP保存</button>
       <span class="muted">背面カメラ優先 / 高解像度</span>
     </div>
   </div>
@@ -57,12 +65,18 @@
   </div>
 
   <div class="card">
-    <h2 style="margin:0 0 8px;">最近の撮影（最大10件）</h2>
-    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
-    <p class="muted" style="margin:8px 0 0;">サムネをタップすると、上のプレビューとダウンロード対象が切り替わります。</p>
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="margin:0;">最近の撮影（最大20件）</h2>
+      <button id="clearBtn" disabled>履歴を全消去</button>
+    </div>
+    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;"></div>
+    <p class="muted" style="margin:8px 0 0;">サムネをタップでプレビュー切替。×で1枚削除。</p>
   </div>
 
   <div id="flash"></div>
+
+  <!-- ZIP作成ライブラリ（CDN） -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 
 <script>
   const video = document.getElementById('video');
@@ -75,6 +89,8 @@
   const startBtn = document.getElementById('startBtn');
   const shotBtn  = document.getElementById('shotBtn');
   const stopBtn  = document.getElementById('stopBtn');
+  const zipBtn   = document.getElementById('zipBtn');
+  const clearBtn = document.getElementById('clearBtn');
 
   const titleEl = document.getElementById('title');
   const pageEl  = document.getElementById('page');
@@ -82,7 +98,7 @@
 
   const historyEl = document.getElementById('history');
   const history = [];
-  const MAX_HISTORY = 10;
+  const MAX_HISTORY = 20;
 
   let stream = null;
 
@@ -113,6 +129,15 @@
     resEl.textContent = `${w}×${h}（約${mp.toFixed(1)}MP）`;
   }
 
+  function setUIEnabled(isCameraOn) {
+    startBtn.disabled = isCameraOn;
+    shotBtn.disabled  = !isCameraOn;
+    stopBtn.disabled  = !isCameraOn;
+    // 履歴がある時だけZIP/全消去を有効化（カメラON/OFFに関係なく）
+    zipBtn.disabled   = history.length === 0;
+    clearBtn.disabled = history.length === 0;
+  }
+
   async function startCamera() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -125,17 +150,12 @@
       });
       video.srcObject = stream;
 
-      startBtn.disabled = true;
-      shotBtn.disabled = false;
-      stopBtn.disabled = false;
-
-      // 解像度は metadata ロード後に確定
-      video.onloadedmetadata = () => {
-        updateResolutionBadge();
-      };
+      video.onloadedmetadata = () => updateResolutionBadge();
+      setUIEnabled(true);
     } catch (e) {
       console.error(e);
       alert('カメラを開始できませんでした。権限やHTTPS環境をご確認ください。');
+      setUIEnabled(false);
     }
   }
 
@@ -143,12 +163,8 @@
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
     video.srcObject = null;
-
-    startBtn.disabled = false;
-    shotBtn.disabled = true;
-    stopBtn.disabled = true;
-
     resEl.textContent = '---';
+    setUIEnabled(false);
   }
 
   function applyBW(ctx, w, h) {
@@ -178,13 +194,34 @@
 
   function renderHistory() {
     historyEl.innerHTML = '';
-    history.forEach(item => {
+
+    history.forEach((item, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'thumbwrap';
+
       const img = document.createElement('img');
       img.src = item.dataUrl;
       img.title = item.filename;
       img.onclick = () => setCurrent(item.dataUrl, item.filename);
-      historyEl.appendChild(img);
+
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.type = 'button';
+      del.title = 'この1枚を削除';
+      del.textContent = '×';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        history.splice(idx, 1);
+        renderHistory();
+        setUIEnabled(!!stream);
+      };
+
+      wrap.appendChild(img);
+      wrap.appendChild(del);
+      historyEl.appendChild(wrap);
     });
+
+    setUIEnabled(!!stream);
   }
 
   function addToHistory(dataUrl, filename) {
@@ -219,10 +256,74 @@
     addToHistory(dataUrl, name);
   }
 
+  function dataUrlToUint8Array(dataUrl) {
+    const base64 = dataUrl.split(',')[1];
+    const binary = atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i=0; i<len; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  async function saveHistoryAsZip() {
+    if (history.length === 0) return;
+
+    if (!window.JSZip) {
+      alert('ZIP機能の読み込みに失敗しました（ネットワーク状況をご確認ください）。');
+      return;
+    }
+
+    zipBtn.disabled = true;
+    zipBtn.textContent = 'ZIP作成中…';
+
+    try {
+      const zip = new JSZip();
+      const t = sanitize(titleEl.value || 'memo');
+      const folder = zip.folder(t || 'memo');
+
+      // 履歴は「新しい順」で並んでいる。ZIP内は逆にしてもいいが、ここでは撮った順が分かりやすいように新→旧のまま入れます。
+      // 必要なら reverse() にできます。
+      for (const item of history) {
+        const bytes = dataUrlToUint8Array(item.dataUrl);
+        folder.file(item.filename, bytes);
+      }
+
+      const blob = await zip.generateAsync({ type: "blob" });
+      const zipName = `${timestamp()}_${t || 'memo'}.zip`;
+
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      a.download = zipName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      console.error(e);
+      alert('ZIP保存に失敗しました。履歴枚数を減らすか、端末の空き容量をご確認ください。');
+    } finally {
+      zipBtn.textContent = '履歴をZIP保存';
+      setUIEnabled(!!stream);
+    }
+  }
+
+  function clearHistory() {
+    history.length = 0;
+    historyEl.innerHTML = '';
+    preview.removeAttribute('src');
+    download.style.display = 'none';
+    setUIEnabled(!!stream);
+  }
+
   startBtn.addEventListener('click', startCamera);
   stopBtn.addEventListener('click', stopCamera);
   shotBtn.addEventListener('click', takePhoto);
+  zipBtn.addEventListener('click', saveHistoryAsZip);
+  clearBtn.addEventListener('click', clearHistory);
   window.addEventListener('beforeunload', stopCamera);
+
+  setUIEnabled(false);
 </script>
 </body>
 </html>
