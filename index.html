@@ -3,19 +3,39 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>譜面メモカメラ（履歴20件 + ZIP保存）</title>
+  <title>譜面メモカメラ（履歴20 + ZIP + ブレ軽減 + 小さめファインダー）</title>
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 16px; }
     .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
     .card { border:1px solid #ddd; border-radius:12px; padding:12px; margin-bottom:12px; }
-    video, img { width: min(560px, 100%); border-radius:12px; background:#000; }
     button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; background:#fff; }
     button:disabled { opacity:.5; }
     .muted { color:#666; font-size:13px; }
+    .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
+
+    /* カメラインジケータ（隠さないための明示表示） */
+    #camIndicator { user-select:none; }
+    #camDot { width:10px; height:10px; border-radius:50%; background:#999; display:inline-block; }
+    #camDot.on { background:#e11d48; box-shadow:0 0 0 4px rgba(225,29,72,.15); }
+    #camText { font-weight: 600; letter-spacing: .02em; }
+
+    /* ファインダーは小さめ（ただしゼロにはしない） */
+    #videoWrap { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+    video {
+      width: 180px; height: 135px; object-fit: cover;
+      border-radius:12px; background:#000; border:1px solid #eee;
+    }
+
+    /* プレビュー（撮ったものは大きく確認） */
+    #preview {
+      width: min(560px, 100%);
+      border-radius:12px; background:#111; border:1px solid #eee;
+    }
+
     #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
     #flash.on { opacity:.85; }
-    .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
-    /* サムネを小さく */
+
+    /* 履歴サムネ */
     #history img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
     #history .thumbwrap { position: relative; }
     #history .del {
@@ -28,18 +48,41 @@
   </style>
 </head>
 <body>
-  <h1>譜面メモカメラ（履歴20件 + ZIP保存）</h1>
-  <p class="muted">※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。ZIP作成は端末性能によって少し時間がかかることがあります。</p>
+  <!--
+    注意：ファインダーを小さくするのは「作業の邪魔にならないUI」目的に限定します。
+    カメラ使用中は赤点＋CAMERA ONで明示します（隠し撮り用途を避けるため）。
+  -->
+  <h1>譜面メモカメラ</h1>
+  <p class="muted">
+    ※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。<br>
+    ※「ブレ軽減」は1タップで内部的に短い連写を行い、最もシャープな1枚を自動採用します（操作ディレイなし）。<br>
+    ※カメラ使用中は <strong>CAMERA ON</strong> インジケータを常時表示します。
+  </p>
 
   <div class="card">
     <div class="row">
       <input id="title" placeholder="曲名/案件名（例：DRAMA_X_ep03_CUE12）" style="flex:1; min-width: 220px;" />
       <input id="page" placeholder="ページ/テイク（例：p02）" style="width:140px;" />
-      <select id="mode">
+
+      <select id="mode" title="譜面は白黒が読みやすいことが多いです">
         <option value="bw" selected>白黒くっきり</option>
         <option value="color">カラー</option>
       </select>
+
+      <label class="pill" title="1タップの内部連写枚数。重ければ3に。">
+        ベスト選抜：
+        <select id="burst" style="padding:6px 8px; border-radius:999px;">
+          <option value="3">3枚</option>
+          <option value="5" selected>5枚</option>
+        </select>
+      </label>
+
       <span class="pill">実解像度：<strong id="res">---</strong></span>
+
+      <span class="pill" id="camIndicator" aria-live="polite">
+        <span id="camDot"></span>
+        <span id="camText">CAMERA OFF</span>
+      </span>
     </div>
 
     <div class="row" style="margin-top:10px;">
@@ -47,29 +90,32 @@
       <button id="shotBtn" disabled>撮影→保存</button>
       <button id="stopBtn" disabled>停止</button>
       <button id="zipBtn" disabled>履歴をZIP保存</button>
-      <span class="muted">背面カメラ優先 / 高解像度</span>
-    </div>
-  </div>
-
-  <div class="card">
-    <video id="video" playsinline autoplay muted></video>
-    <canvas id="canvas" style="display:none;"></canvas>
-  </div>
-
-  <div class="card">
-    <h2 style="margin:0 0 8px;">プレビュー</h2>
-    <img id="preview" alt="撮影プレビュー" />
-    <div class="row" style="margin-top:10px;">
-      <a id="download" href="#" download style="display:none;">ダウンロード</a>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row" style="justify-content: space-between;">
-      <h2 style="margin:0;">最近の撮影（最大20件）</h2>
       <button id="clearBtn" disabled>履歴を全消去</button>
+      <span class="muted">背面カメラ優先 / 1920×1080目安</span>
     </div>
-    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;"></div>
+  </div>
+
+  <div class="card">
+    <div id="videoWrap">
+      <div>
+        <div class="muted" style="margin-bottom:6px;">小さめファインダー</div>
+        <video id="video" playsinline autoplay muted></video>
+        <canvas id="canvas" style="display:none;"></canvas>
+      </div>
+
+      <div style="flex:1; min-width: 260px;">
+        <div class="muted" style="margin-bottom:6px;">プレビュー（撮ったもの）</div>
+        <img id="preview" alt="撮影プレビュー" />
+        <div class="row" style="margin-top:10px;">
+          <a id="download" href="#" download style="display:none;">ダウンロード</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin:0 0 8px;">最近の撮影（最大20件）</h2>
+    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
     <p class="muted" style="margin:8px 0 0;">サムネをタップでプレビュー切替。×で1枚削除。</p>
   </div>
 
@@ -86,6 +132,9 @@
   const flash = document.getElementById('flash');
   const resEl = document.getElementById('res');
 
+  const camDot = document.getElementById('camDot');
+  const camText = document.getElementById('camText');
+
   const startBtn = document.getElementById('startBtn');
   const shotBtn  = document.getElementById('shotBtn');
   const stopBtn  = document.getElementById('stopBtn');
@@ -95,12 +144,18 @@
   const titleEl = document.getElementById('title');
   const pageEl  = document.getElementById('page');
   const modeEl  = document.getElementById('mode');
+  const burstEl = document.getElementById('burst');
 
   const historyEl = document.getElementById('history');
   const history = [];
   const MAX_HISTORY = 20;
 
   let stream = null;
+
+  function setCamIndicator(on) {
+    camText.textContent = on ? 'CAMERA ON' : 'CAMERA OFF';
+    camDot.classList.toggle('on', on);
+  }
 
   function flashOnce() {
     flash.classList.add('on');
@@ -133,28 +188,35 @@
     startBtn.disabled = isCameraOn;
     shotBtn.disabled  = !isCameraOn;
     stopBtn.disabled  = !isCameraOn;
-    // 履歴がある時だけZIP/全消去を有効化（カメラON/OFFに関係なく）
-    zipBtn.disabled   = history.length === 0;
-    clearBtn.disabled = history.length === 0;
+
+    const hasHistory = history.length > 0;
+    zipBtn.disabled   = !hasHistory;
+    clearBtn.disabled = !hasHistory;
   }
 
   async function startCamera() {
     try {
+      // stabilizationMode は端末/ブラウザ依存（効けばラッキー、効かなくても害はありません）
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: "environment" },
           width:  { ideal: 1920 },
-          height: { ideal: 1080 }
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30 },
+          advanced: [{ stabilizationMode: "auto" }]
         },
         audio: false
       });
-      video.srcObject = stream;
 
+      video.srcObject = stream;
       video.onloadedmetadata = () => updateResolutionBadge();
+
+      setCamIndicator(true);
       setUIEnabled(true);
     } catch (e) {
       console.error(e);
       alert('カメラを開始できませんでした。権限やHTTPS環境をご確認ください。');
+      setCamIndicator(false);
       setUIEnabled(false);
     }
   }
@@ -164,6 +226,7 @@
     stream = null;
     video.srcObject = null;
     resEl.textContent = '---';
+    setCamIndicator(false);
     setUIEnabled(false);
   }
 
@@ -230,11 +293,36 @@
     renderHistory();
   }
 
-  async function takePhoto() {
-    if (!stream) return;
+  // ===== ブレ軽減（ベスト選抜）=====
+  function sharpnessScore(ctx, w, h) {
+    const sampleW = 240;
+    const sampleH = Math.max(120, Math.round(sampleW * (h / w)));
+    const sx = Math.max(0, Math.floor((w - sampleW) / 2));
+    const sy = Math.max(0, Math.floor((h - sampleH) / 2));
 
-    flashOnce();
+    const img = ctx.getImageData(sx, sy, sampleW, sampleH);
+    const d = img.data;
+    const stride = sampleW * 4;
 
+    let score = 0;
+
+    for (let y = 1; y < sampleH - 1; y += 2) {
+      for (let x = 1; x < sampleW - 1; x += 2) {
+        const i = y * stride + x * 4;
+
+        const y0 = 0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2];
+        const yL = 0.2126*d[i-4] + 0.7152*d[i-3] + 0.0722*d[i-2];
+        const yR = 0.2126*d[i+4] + 0.7152*d[i+5] + 0.0722*d[i+6];
+        const yU = 0.2126*d[i-stride] + 0.7152*d[i-stride+1] + 0.0722*d[i-stride+2];
+        const yD = 0.2126*d[i+stride] + 0.7152*d[i+stride+1] + 0.0722*d[i+stride+2];
+
+        score += Math.abs(y0 - yL) + Math.abs(y0 - yR) + Math.abs(y0 - yU) + Math.abs(y0 - yD);
+      }
+    }
+    return score;
+  }
+
+  async function captureBestOfN(video, canvas, n = 5, mode = "bw") {
     const w = video.videoWidth;
     const h = video.videoHeight;
 
@@ -242,11 +330,37 @@
     canvas.height = h;
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(video, 0, 0, w, h);
 
-    if (modeEl.value === 'bw') applyBW(ctx, w, h);
+    let bestScore = -Infinity;
+    let bestDataUrl = null;
 
-    const dataUrl = canvas.toDataURL('image/png');
+    for (let k = 0; k < n; k++) {
+      // 操作ディレイは入れない。次フレームを拾うだけ（最短）
+      await new Promise(r => requestAnimationFrame(r));
+
+      ctx.drawImage(video, 0, 0, w, h);
+
+      const s = sharpnessScore(ctx, w, h);
+      if (s > bestScore) {
+        bestScore = s;
+
+        // ベスト候補だけ最終処理（白黒くっきり）
+        if (mode === "bw") {
+          applyBW(ctx, w, h);
+        }
+        bestDataUrl = canvas.toDataURL('image/png');
+      }
+    }
+    return bestDataUrl;
+  }
+
+  async function takePhoto() {
+    if (!stream) return;
+
+    flashOnce();
+
+    const n = parseInt(burstEl.value, 10) || 5;
+    const dataUrl = await captureBestOfN(video, canvas, n, modeEl.value);
 
     const t = sanitize(titleEl.value || 'memo');
     const p = sanitize(pageEl.value || '');
@@ -256,6 +370,7 @@
     addToHistory(dataUrl, name);
   }
 
+  // ===== ZIP保存 =====
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
     const binary = atob(base64);
@@ -281,11 +396,8 @@
       const t = sanitize(titleEl.value || 'memo');
       const folder = zip.folder(t || 'memo');
 
-      // 履歴は「新しい順」で並んでいる。ZIP内は逆にしてもいいが、ここでは撮った順が分かりやすいように新→旧のまま入れます。
-      // 必要なら reverse() にできます。
       for (const item of history) {
-        const bytes = dataUrlToUint8Array(item.dataUrl);
-        folder.file(item.filename, bytes);
+        folder.file(item.filename, dataUrlToUint8Array(item.dataUrl));
       }
 
       const blob = await zip.generateAsync({ type: "blob" });
@@ -316,6 +428,7 @@
     setUIEnabled(!!stream);
   }
 
+  // ===== イベント =====
   startBtn.addEventListener('click', startCamera);
   stopBtn.addEventListener('click', stopCamera);
   shotBtn.addEventListener('click', takePhoto);
@@ -323,6 +436,7 @@
   clearBtn.addEventListener('click', clearHistory);
   window.addEventListener('beforeunload', stopCamera);
 
+  setCamIndicator(false);
   setUIEnabled(false);
 </script>
 </body>
