@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>譜面メモカメラ（履歴20 + ZIP + ブレ軽減 + 小さめファインダー）</title>
+  <title>譜面メモカメラ（履歴20 + ZIP + ブレ軽減 + 上部ファインダー）</title>
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 16px; }
     .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
     .card { border:1px solid #ddd; border-radius:12px; padding:12px; margin-bottom:12px; }
     button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; background:#fff; }
     button:disabled { opacity:.5; }
-    .muted { color:#666; font-size:13px; }
+    .muted { color:#666; font-size:13px; line-height: 1.5; }
     .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
 
     /* カメラインジケータ（隠さないための明示表示） */
@@ -19,21 +19,22 @@
     #camDot.on { background:#e11d48; box-shadow:0 0 0 4px rgba(225,29,72,.15); }
     #camText { font-weight: 600; letter-spacing: .02em; }
 
-    /* ファインダーは小さめ（ただしゼロにはしない） */
-    #videoWrap { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+    /* 上部：小さめファインダー */
+    #finderCard { position: relative; }
+    #finderBar { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+    #finderBox { display:flex; flex-direction:column; gap:8px; }
     video {
       width: 180px; height: 135px; object-fit: cover;
       border-radius:12px; background:#000; border:1px solid #eee;
     }
+    .finderControls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    #shotBtn { font-weight: 700; }
 
-    /* プレビュー（撮ったものは大きく確認） */
+    /* プレビュー（撮ったもの） */
     #preview {
       width: min(560px, 100%);
       border-radius:12px; background:#111; border:1px solid #eee;
     }
-
-    #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
-    #flash.on { opacity:.85; }
 
     /* 履歴サムネ */
     #history img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
@@ -45,74 +46,88 @@
       display:flex; align-items:center; justify-content:center;
       font-size:12px; line-height:1;
     }
+
+    #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
+    #flash.on { opacity:.85; }
   </style>
 </head>
 <body>
-  <!--
-    注意：ファインダーを小さくするのは「作業の邪魔にならないUI」目的に限定します。
-    カメラ使用中は赤点＋CAMERA ONで明示します（隠し撮り用途を避けるため）。
-  -->
   <h1>譜面メモカメラ</h1>
-  <p class="muted">
-    ※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。<br>
-    ※「ブレ軽減」は1タップで内部的に短い連写を行い、最もシャープな1枚を自動採用します（操作ディレイなし）。<br>
-    ※カメラ使用中は <strong>CAMERA ON</strong> インジケータを常時表示します。
-  </p>
 
-  <div class="card">
-    <div class="row">
-      <input id="title" placeholder="曲名/案件名（例：DRAMA_X_ep03_CUE12）" style="flex:1; min-width: 220px;" />
-      <input id="page" placeholder="ページ/テイク（例：p02）" style="width:140px;" />
-
-      <select id="mode" title="譜面は白黒が読みやすいことが多いです">
-        <option value="bw" selected>白黒くっきり</option>
-        <option value="color">カラー</option>
-      </select>
-
-      <label class="pill" title="1タップの内部連写枚数。重ければ3に。">
-        ベスト選抜：
-        <select id="burst" style="padding:6px 8px; border-radius:999px;">
-          <option value="3">3枚</option>
-          <option value="5" selected>5枚</option>
-        </select>
-      </label>
-
+  <!-- ① 一番上：小さめファインダー＋シャッターボタン周辺 -->
+  <div class="card" id="finderCard">
+    <div class="row" style="justify-content: space-between; margin-bottom:10px;">
       <span class="pill">実解像度：<strong id="res">---</strong></span>
-
       <span class="pill" id="camIndicator" aria-live="polite">
         <span id="camDot"></span>
         <span id="camText">CAMERA OFF</span>
       </span>
     </div>
 
-    <div class="row" style="margin-top:10px;">
-      <button id="startBtn">カメラ開始</button>
-      <button id="shotBtn" disabled>撮影→保存</button>
-      <button id="stopBtn" disabled>停止</button>
-      <button id="zipBtn" disabled>履歴をZIP保存</button>
-      <button id="clearBtn" disabled>履歴を全消去</button>
-      <span class="muted">背面カメラ優先 / 1920×1080目安</span>
-    </div>
-  </div>
-
-  <div class="card">
-    <div id="videoWrap">
-      <div>
-        <div class="muted" style="margin-bottom:6px;">小さめファインダー</div>
+    <div id="finderBar">
+      <!-- 小さめファインダー -->
+      <div id="finderBox">
+        <div class="muted">小さめファインダー</div>
         <video id="video" playsinline autoplay muted></video>
         <canvas id="canvas" style="display:none;"></canvas>
+
+        <!-- ファインダー周辺にシャッター＆操作 -->
+        <div class="finderControls">
+          <button id="startBtn">カメラ開始</button>
+          <button id="shotBtn" disabled>撮影</button>
+          <button id="stopBtn" disabled>停止</button>
+
+          <label class="pill" title="1タップの内部連写枚数。重ければ3に。">
+            ベスト選抜：
+            <select id="burst" style="padding:6px 8px; border-radius:999px;">
+              <option value="3">3枚</option>
+              <option value="5" selected>5枚</option>
+            </select>
+          </label>
+
+          <select id="mode" title="譜面は白黒が読みやすいことが多いです">
+            <option value="bw" selected>白黒くっきり</option>
+            <option value="color">カラー</option>
+          </select>
+        </div>
       </div>
 
+      <!-- 入力（曲名/ページ） -->
       <div style="flex:1; min-width: 260px;">
-        <div class="muted" style="margin-bottom:6px;">プレビュー（撮ったもの）</div>
-        <img id="preview" alt="撮影プレビュー" />
+        <div class="muted" style="margin-bottom:6px;">ファイル名</div>
+        <div class="row">
+          <input id="title" placeholder="曲名/案件名（例：DRAMA_X_ep03_CUE12）" style="flex:1; min-width: 220px;" />
+          <input id="page" placeholder="ページ/テイク（例：p02）" style="width:140px;" />
+        </div>
+
         <div class="row" style="margin-top:10px;">
-          <a id="download" href="#" download style="display:none;">ダウンロード</a>
+          <button id="zipBtn" disabled>履歴をZIP保存</button>
+          <button id="clearBtn" disabled>履歴を全消去</button>
+          <span class="muted">背面カメラ優先 / 1920×1080目安</span>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- ② プレビューは次：大きく確認 -->
+  <div class="card">
+    <div class="muted" style="margin-bottom:6px;">プレビュー（撮ったもの）</div>
+    <img id="preview" alt="撮影プレビュー" />
+    <div class="row" style="margin-top:10px;">
+      <a id="download" href="#" download style="display:none;">ダウンロード</a>
+    </div>
+  </div>
+
+  <!-- ③ アプリの説明は履歴の前に -->
+  <div class="card">
+    <div class="muted">
+      ※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。<br>
+      ※「ブレ軽減」は1タップで内部的に短い連写を行い、最もシャープな1枚を自動採用します（操作ディレイなし）。<br>
+      ※カメラ使用中は <strong>CAMERA ON</strong> インジケータを常時表示します。
+    </div>
+  </div>
+
+  <!-- ④ 履歴 -->
   <div class="card">
     <h2 style="margin:0 0 8px;">最近の撮影（最大20件）</h2>
     <div id="history" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
@@ -305,7 +320,6 @@
     const stride = sampleW * 4;
 
     let score = 0;
-
     for (let y = 1; y < sampleH - 1; y += 2) {
       for (let x = 1; x < sampleW - 1; x += 2) {
         const i = y * stride + x * 4;
