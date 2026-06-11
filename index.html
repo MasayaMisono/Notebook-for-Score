@@ -159,17 +159,17 @@
 
     /* シャッターボタン（中央・大） */
     #shotBtn {
-      width: 72px; height: 72px;
+      width: 96px; height: 96px;
       border-radius: 50%;
       background: var(--accent);
-      border: 3px solid rgba(255,255,255,.15);
+      border: 4px solid rgba(255,255,255,.18);
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
       transition: transform .1s, background .15s, opacity .2s;
-      box-shadow: 0 4px 24px rgba(200,169,110,.25);
+      box-shadow: 0 4px 32px rgba(200,169,110,.35);
     }
     #shotBtn:disabled {
       background: var(--surface2);
@@ -177,7 +177,7 @@
       opacity: .4;
       cursor: not-allowed;
     }
-    #shotBtn:not(:disabled):active { transform: scale(.93); }
+    #shotBtn:not(:disabled):active { transform: scale(.91); }
     #shotBtn svg { pointer-events: none; }
 
     /* 右側：カメラ開始/停止 */
@@ -386,8 +386,8 @@
   <div class="shoot-left">
     <div class="ctrl-row">
       <select id="mode" title="白黒くっきり推奨">
-        <option value="bw" selected>白黒</option>
-        <option value="color">カラー</option>
+        <option value="bw">白黒</option>
+        <option value="color" selected>カラー</option>
       </select>
       <label class="chip">
         連写
@@ -405,9 +405,9 @@
 
   <!-- シャッターボタン（大） -->
   <button id="shotBtn" disabled title="撮影（ブレ軽減あり）">
-    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="14" cy="14" r="11" stroke="#111" stroke-width="2.2"/>
-      <circle cx="14" cy="14" r="6" fill="#111"/>
+    <svg width="38" height="38" viewBox="0 0 38 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="19" cy="19" r="15" stroke="#111" stroke-width="2.5"/>
+      <circle cx="19" cy="19" r="8" fill="#111"/>
     </svg>
   </button>
 
