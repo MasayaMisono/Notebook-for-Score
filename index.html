@@ -3,236 +3,552 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>譜面メモカメラ（履歴20 + ZIP + ブレ軽減 + 上部ファインダー）</title>
+  <title>譜面メモカメラ</title>
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 16px; }
-    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-    .card { border:1px solid #ddd; border-radius:12px; padding:12px; margin-bottom:12px; }
-    button, input, select { padding:10px 12px; border-radius:10px; border:1px solid #ccc; background:#fff; }
-    button:disabled { opacity:.5; }
-    .muted { color:#666; font-size:13px; line-height: 1.5; }
-    .pill { display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px; border:1px solid #ddd; }
-
-    /* カメラインジケータ（隠さないための明示表示） */
-    #camIndicator { user-select:none; }
-    #camDot { width:10px; height:10px; border-radius:50%; background:#999; display:inline-block; }
-    #camDot.on { background:#e11d48; box-shadow:0 0 0 4px rgba(225,29,72,.15); }
-    #camText { font-weight: 600; letter-spacing: .02em; }
-
-    /* 上部：小さめファインダー */
-    #finderCard { position: relative; }
-    #finderBar { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
-    #finderBox { display:flex; flex-direction:column; gap:8px; }
-    video {
-      width: 180px; height: 135px; object-fit: cover;
-      border-radius:12px; background:#000; border:1px solid #eee;
+    :root {
+      --bg:       #0d0d0d;
+      --surface:  #1a1a1a;
+      --surface2: #242424;
+      --border:   #2e2e2e;
+      --text:     #e8e8e8;
+      --muted:    #6b6b6b;
+      --accent:   #c8a96e;   /* 楽譜の五線紙・コンサートホールの木材 */
+      --danger:   #e05252;
+      --on:       #e05252;
+      --radius:   12px;
+      --font:     'Helvetica Neue', Arial, 'Hiragino Sans', sans-serif;
     }
-    .finderControls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-    #shotBtn { font-weight: 700; }
 
-    /* プレビュー（撮ったもの） */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      min-height: 100dvh;
+      padding-bottom: 40px;
+    }
+
+    /* ── ヘッダー ── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .logo {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    #camIndicator {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .1em;
+      color: var(--muted);
+      transition: color .3s;
+    }
+    #camIndicator.live { color: var(--on); }
+    #camDot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background .3s, box-shadow .3s;
+    }
+    #camDot.on {
+      background: var(--on);
+      box-shadow: 0 0 0 4px rgba(224,82,82,.2);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%,100% { box-shadow: 0 0 0 4px rgba(224,82,82,.2); }
+      50%      { box-shadow: 0 0 0 7px rgba(224,82,82,.05); }
+    }
+
+    /* ── ファインダー ── */
+    #finderWrap {
+      position: relative;
+      width: 100%;
+      background: #000;
+      aspect-ratio: 16/10;
+      overflow: hidden;
+    }
+    #video {
+      width: 100%; height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    /* 解像度バッジ（ファインダー右上に重ねる） */
+    #resBadge {
+      position: absolute;
+      top: 10px; right: 10px;
+      background: rgba(0,0,0,.55);
+      color: #fff;
+      font-size: 10px;
+      letter-spacing: .04em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.12);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    /* グリッドオーバーレイ（撮影補助線） */
+    #grid {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .3s;
+    }
+    #grid.show { opacity: 1; }
+    #grid line { stroke: rgba(255,255,255,.18); stroke-width: 1; }
+
+    /* ── シャッター行 ── */
+    #shootBar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      gap: 10px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    /* 左側：モード＋バースト */
+    .shoot-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    select, input {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+      font-family: var(--font);
+      outline: none;
+      transition: border-color .2s;
+    }
+    select:focus, input:focus {
+      border-color: var(--accent);
+    }
+    select { cursor: pointer; }
+    label.chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* シャッターボタン（中央・大） */
+    #shotBtn {
+      width: 72px; height: 72px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 3px solid rgba(255,255,255,.15);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform .1s, background .15s, opacity .2s;
+      box-shadow: 0 4px 24px rgba(200,169,110,.25);
+    }
+    #shotBtn:disabled {
+      background: var(--surface2);
+      box-shadow: none;
+      opacity: .4;
+      cursor: not-allowed;
+    }
+    #shotBtn:not(:disabled):active { transform: scale(.93); }
+    #shotBtn svg { pointer-events: none; }
+
+    /* 右側：カメラ開始/停止 */
+    .shoot-right {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: flex-end;
+      flex: 1;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
+      font-size: 13px;
+      font-family: var(--font);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color .2s, background .2s, opacity .2s;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); }
+    .btn:disabled { opacity: .35; cursor: not-allowed; }
+    .btn.primary {
+      background: var(--accent);
+      color: #111;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .btn.primary:hover:not(:disabled) { background: #d4b87a; }
+    .btn.danger { border-color: transparent; }
+    .btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+
+    /* ── ファイル名 ── */
+    #metaBar {
+      display: flex;
+      gap: 8px;
+      padding: 12px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    #title { flex: 1; min-width: 180px; }
+    #page  { width: 120px; }
+
+    /* ── プレビュー ── */
+    #previewSection {
+      padding: 16px;
+    }
+    #previewLabel {
+      font-size: 11px;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
     #preview {
-      width: min(560px, 100%);
-      border-radius:12px; background:#111; border:1px solid #eee;
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      border-radius: var(--radius);
+      background: #111;
+      border: 1px solid var(--border);
+      min-height: 60px;
+    }
+    #dlBtn {
+      display: none;
+      margin-top: 10px;
     }
 
-    /* 履歴サムネ */
-    #history img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border:1px solid #eee; }
-    #history .thumbwrap { position: relative; }
-    #history .del {
-      position:absolute; top:-6px; right:-6px;
-      width:20px; height:20px; border-radius:999px;
-      border:1px solid #ddd; background:#fff; cursor:pointer;
-      display:flex; align-items:center; justify-content:center;
-      font-size:12px; line-height:1;
+    /* ── 操作バー（ZIP・消去） ── */
+    #actionBar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 16px 16px;
+      flex-wrap: wrap;
     }
 
-    #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity 120ms ease; }
-    #flash.on { opacity:.85; }
+    /* ── 履歴 ── */
+    #histSection {
+      padding: 0 16px;
+    }
+    #histLabel {
+      font-size: 11px;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    #history {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+      gap: 8px;
+    }
+    .thumbwrap {
+      position: relative;
+      aspect-ratio: 4/3;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      background: #111;
+      transition: border-color .15s;
+    }
+    .thumbwrap:hover { border-color: var(--accent); }
+    .thumbwrap img {
+      width: 100%; height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .del {
+      position: absolute;
+      top: 4px; right: 4px;
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      background: rgba(0,0,0,.7);
+      border: 1px solid rgba(255,255,255,.15);
+      color: #fff;
+      font-size: 11px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      transition: opacity .15s;
+    }
+    .thumbwrap:hover .del { opacity: 1; }
+    .hist-empty {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 8px 0;
+    }
+
+    /* ── グリッドトグル（ファインダー右下） ── */
+    #gridToggle {
+      position: absolute;
+      bottom: 10px; right: 10px;
+      background: rgba(0,0,0,.5);
+      border: 1px solid rgba(255,255,255,.15);
+      border-radius: 6px;
+      color: rgba(255,255,255,.55);
+      font-size: 10px;
+      letter-spacing: .08em;
+      padding: 4px 8px;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+      transition: color .2s;
+    }
+    #gridToggle:hover { color: #fff; }
+
+    /* ── フラッシュ ── */
+    #flash {
+      position: fixed; inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 100ms ease;
+      z-index: 999;
+    }
+    #flash.on { opacity: .8; }
+
+    /* ── 注記 ── */
+    #note {
+      padding: 16px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.7;
+      border-top: 1px solid var(--border);
+      margin-top: 16px;
+    }
+
+    @media (max-width: 420px) {
+      #shootBar { padding: 12px; gap: 8px; }
+      #shotBtn  { width: 60px; height: 60px; }
+    }
   </style>
 </head>
 <body>
-  <h1>譜面メモカメラ</h1>
 
-  <!-- ① 一番上：小さめファインダー＋シャッターボタン周辺 -->
-  <div class="card" id="finderCard">
-    <div class="row" style="justify-content: space-between; margin-bottom:10px;">
-      <span class="pill">実解像度：<strong id="res">---</strong></span>
-      <span class="pill" id="camIndicator" aria-live="polite">
-        <span id="camDot"></span>
-        <span id="camText">CAMERA OFF</span>
-      </span>
+<header>
+  <span class="logo">Score Memo</span>
+  <div id="camIndicator" aria-live="polite">
+    <span id="camDot"></span>
+    <span id="camText">CAMERA OFF</span>
+  </div>
+</header>
+
+<!-- ファインダー -->
+<div id="finderWrap">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <svg id="grid" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+    <!-- 3分割グリッド lines（JSで動的に引く） -->
+  </svg>
+
+  <span id="resBadge">---</span>
+  <button id="gridToggle" title="構図グリッド表示切替">GRID</button>
+</div>
+
+<!-- シャッター行 -->
+<div id="shootBar">
+  <div class="shoot-left">
+    <div class="ctrl-row">
+      <select id="mode" title="白黒くっきり推奨">
+        <option value="bw" selected>白黒</option>
+        <option value="color">カラー</option>
+      </select>
+      <label class="chip">
+        連写
+        <select id="burst">
+          <option value="3">3枚</option>
+          <option value="5" selected>5枚</option>
+        </select>
+      </label>
     </div>
-
-    <div id="finderBar">
-      <!-- 小さめファインダー -->
-      <div id="finderBox">
-        <div class="muted">小さめファインダー</div>
-        <video id="video" playsinline autoplay muted></video>
-        <canvas id="canvas" style="display:none;"></canvas>
-
-        <!-- ファインダー周辺にシャッター＆操作 -->
-        <div class="finderControls">
-          <button id="startBtn">カメラ開始</button>
-          <button id="shotBtn" disabled>撮影</button>
-          <button id="stopBtn" disabled>停止</button>
-
-          <label class="pill" title="1タップの内部連写枚数。重ければ3に。">
-            ベスト選抜：
-            <select id="burst" style="padding:6px 8px; border-radius:999px;">
-              <option value="3">3枚</option>
-              <option value="5" selected>5枚</option>
-            </select>
-          </label>
-
-          <select id="mode" title="譜面は白黒が読みやすいことが多いです">
-            <option value="bw" selected>白黒くっきり</option>
-            <option value="color">カラー</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- 入力（曲名/ページ） -->
-      <div style="flex:1; min-width: 260px;">
-        <div class="muted" style="margin-bottom:6px;">ファイル名</div>
-        <div class="row">
-          <input id="title" placeholder="曲名/案件名（例：DRAMA_X_ep03_CUE12）" style="flex:1; min-width: 220px;" />
-          <input id="page" placeholder="ページ/テイク（例：p02）" style="width:140px;" />
-        </div>
-
-        <div class="row" style="margin-top:10px;">
-          <button id="zipBtn" disabled>履歴をZIP保存</button>
-          <button id="clearBtn" disabled>履歴を全消去</button>
-          <span class="muted">背面カメラ優先 / 1920×1080目安</span>
-        </div>
-      </div>
+    <div class="ctrl-row">
+      <button class="btn" id="startBtn">▶ カメラ開始</button>
+      <button class="btn" id="stopBtn" disabled>■ 停止</button>
     </div>
   </div>
 
-  <!-- ② プレビューは次：大きく確認 -->
-  <div class="card">
-    <div class="muted" style="margin-bottom:6px;">プレビュー（撮ったもの）</div>
-    <img id="preview" alt="撮影プレビュー" />
-    <div class="row" style="margin-top:10px;">
-      <a id="download" href="#" download style="display:none;">ダウンロード</a>
-    </div>
+  <!-- シャッターボタン（大） -->
+  <button id="shotBtn" disabled title="撮影（ブレ軽減あり）">
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="14" cy="14" r="11" stroke="#111" stroke-width="2.2"/>
+      <circle cx="14" cy="14" r="6" fill="#111"/>
+    </svg>
+  </button>
+
+  <div class="shoot-right">
+    <!-- intentionally light side -->
   </div>
+</div>
 
-  <!-- ③ アプリの説明は履歴の前に -->
-  <div class="card">
-    <div class="muted">
-      ※画像は端末内で完結（サーバ送信なし）。撮影時は白フラッシュで合図します。<br>
-      ※「ブレ軽減」は1タップで内部的に短い連写を行い、最もシャープな1枚を自動採用します（操作ディレイなし）。<br>
-      ※カメラ使用中は <strong>CAMERA ON</strong> インジケータを常時表示します。
-    </div>
-  </div>
+<!-- ファイル名 -->
+<div id="metaBar">
+  <input id="title" placeholder="曲名 / 案件名" />
+  <input id="page"  placeholder="p01 / take2" />
+</div>
 
-  <!-- ④ 履歴 -->
-  <div class="card">
-    <h2 style="margin:0 0 8px;">最近の撮影（最大20件）</h2>
-    <div id="history" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
-    <p class="muted" style="margin:8px 0 0;">サムネをタップでプレビュー切替。×で1枚削除。</p>
-  </div>
+<!-- プレビュー -->
+<div id="previewSection">
+  <div id="previewLabel">最新ショット</div>
+  <img id="preview" alt="撮影プレビュー" />
+  <a class="btn" id="dlBtn" href="#" download>↓ 保存</a>
+</div>
 
-  <div id="flash"></div>
+<!-- アクション -->
+<div id="actionBar">
+  <button class="btn primary" id="zipBtn" disabled>ZIP でまとめる</button>
+  <button class="btn danger"  id="clearBtn" disabled>履歴を消去</button>
+  <span style="margin-left:auto; color:var(--muted); font-size:12px;" id="countBadge"></span>
+</div>
 
-  <!-- ZIP作成ライブラリ（CDN） -->
-  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<!-- 履歴 -->
+<div id="histSection">
+  <div id="histLabel">撮影履歴（最大20件）</div>
+  <div id="history"><p class="hist-empty">まだ撮影がありません</p></div>
+</div>
 
+<div id="note">
+  ※ 画像はすべて端末内で完結。サーバには送信されません。<br>
+  ※ ブレ軽減：シャッター1回で内部連写し、最もシャープなフレームを自動選択します。
+</div>
+
+<div id="flash"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script>
-  const video = document.getElementById('video');
-  const canvas = document.getElementById('canvas');
-  const preview = document.getElementById('preview');
-  const download = document.getElementById('download');
-  const flash = document.getElementById('flash');
-  const resEl = document.getElementById('res');
-
-  const camDot = document.getElementById('camDot');
-  const camText = document.getElementById('camText');
+  /* ── 要素取得 ── */
+  const video    = document.getElementById('video');
+  const canvas   = document.getElementById('canvas');
+  const preview  = document.getElementById('preview');
+  const flash    = document.getElementById('flash');
+  const resBadge = document.getElementById('resBadge');
+  const camDot   = document.getElementById('camDot');
+  const camText  = document.getElementById('camText');
+  const camInd   = document.getElementById('camIndicator');
+  const gridEl   = document.getElementById('grid');
+  const gridToggleBtn = document.getElementById('gridToggle');
 
   const startBtn = document.getElementById('startBtn');
   const shotBtn  = document.getElementById('shotBtn');
   const stopBtn  = document.getElementById('stopBtn');
   const zipBtn   = document.getElementById('zipBtn');
   const clearBtn = document.getElementById('clearBtn');
+  const dlBtn    = document.getElementById('dlBtn');
 
   const titleEl = document.getElementById('title');
   const pageEl  = document.getElementById('page');
   const modeEl  = document.getElementById('mode');
   const burstEl = document.getElementById('burst');
 
-  const historyEl = document.getElementById('history');
+  const historyEl  = document.getElementById('history');
+  const countBadge = document.getElementById('countBadge');
+
   const history = [];
-  const MAX_HISTORY = 20;
-
+  const MAX = 20;
   let stream = null;
+  let gridVisible = false;
 
-  function setCamIndicator(on) {
-    camText.textContent = on ? 'CAMERA ON' : 'CAMERA OFF';
+  /* ── グリッド描画 ── */
+  function drawGrid() {
+    gridEl.innerHTML = '';
+    const w = gridEl.clientWidth;
+    const h = gridEl.clientHeight;
+    const coords = [
+      [w/3, 0, w/3, h], [2*w/3, 0, 2*w/3, h],
+      [0, h/3, w, h/3], [0, 2*h/3, w, 2*h/3]
+    ];
+    coords.forEach(([x1,y1,x2,y2]) => {
+      const l = document.createElementNS('http://www.w3.org/2000/svg','line');
+      l.setAttribute('x1', x1); l.setAttribute('y1', y1);
+      l.setAttribute('x2', x2); l.setAttribute('y2', y2);
+      gridEl.appendChild(l);
+    });
+  }
+  drawGrid();
+  new ResizeObserver(drawGrid).observe(gridEl);
+
+  gridToggleBtn.addEventListener('click', () => {
+    gridVisible = !gridVisible;
+    gridEl.classList.toggle('show', gridVisible);
+    gridToggleBtn.style.color = gridVisible ? '#fff' : '';
+  });
+
+  /* ── カメラ状態 ── */
+  function setCamState(on) {
+    camText.textContent = on ? 'LIVE' : 'CAMERA OFF';
     camDot.classList.toggle('on', on);
+    camInd.classList.toggle('live', on);
+    startBtn.disabled = on;
+    shotBtn.disabled  = !on;
+    stopBtn.disabled  = !on;
+    syncActionBtns();
   }
 
-  function flashOnce() {
-    flash.classList.add('on');
-    setTimeout(() => flash.classList.remove('on'), 140);
+  function syncActionBtns() {
+    const has = history.length > 0;
+    zipBtn.disabled   = !has;
+    clearBtn.disabled = !has;
+    countBadge.textContent = has ? `${history.length} 枚` : '';
   }
 
-  function sanitize(s) {
-    return (s || '')
-      .trim()
-      .replace(/[\\\/:*?"<>|]/g, '_')
-      .replace(/\s+/g, '_')
-      .slice(0, 60);
-  }
-
-  function timestamp() {
-    const d = new Date();
-    const pad = n => String(n).padStart(2,'0');
-    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  }
-
-  function updateResolutionBadge() {
-    const w = video.videoWidth;
-    const h = video.videoHeight;
-    if (!w || !h) { resEl.textContent = '---'; return; }
-    const mp = (w * h) / 1_000_000;
-    resEl.textContent = `${w}×${h}（約${mp.toFixed(1)}MP）`;
-  }
-
-  function setUIEnabled(isCameraOn) {
-    startBtn.disabled = isCameraOn;
-    shotBtn.disabled  = !isCameraOn;
-    stopBtn.disabled  = !isCameraOn;
-
-    const hasHistory = history.length > 0;
-    zipBtn.disabled   = !hasHistory;
-    clearBtn.disabled = !hasHistory;
-  }
-
+  /* ── カメラ起動 ── */
   async function startCamera() {
     try {
-      // stabilizationMode は端末/ブラウザ依存（効けばラッキー、効かなくても害はありません）
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: { ideal: "environment" },
+          facingMode: { ideal: 'environment' },
           width:  { ideal: 1920 },
           height: { ideal: 1080 },
           frameRate: { ideal: 30 },
-          advanced: [{ stabilizationMode: "auto" }]
+          advanced: [{ stabilizationMode: 'auto' }]
         },
         audio: false
       });
-
       video.srcObject = stream;
-      video.onloadedmetadata = () => updateResolutionBadge();
-
-      setCamIndicator(true);
-      setUIEnabled(true);
-    } catch (e) {
+      video.onloadedmetadata = () => {
+        const w = video.videoWidth, h = video.videoHeight;
+        const mp = (w * h / 1e6).toFixed(1);
+        resBadge.textContent = `${w}×${h}  ${mp}MP`;
+      };
+      setCamState(true);
+    } catch(e) {
       console.error(e);
-      alert('カメラを開始できませんでした。権限やHTTPS環境をご確認ください。');
-      setCamIndicator(false);
-      setUIEnabled(false);
+      alert('カメラを開始できませんでした。権限またはHTTPS環境をご確認ください。');
     }
   }
 
@@ -240,218 +556,189 @@
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
     video.srcObject = null;
-    resEl.textContent = '---';
-    setCamIndicator(false);
-    setUIEnabled(false);
+    resBadge.textContent = '---';
+    setCamState(false);
   }
 
+  /* ── 画像処理 ── */
   function applyBW(ctx, w, h) {
-    const img = ctx.getImageData(0,0,w,h);
+    const img = ctx.getImageData(0, 0, w, h);
     const d = img.data;
-
     const contrast = 1.45;
-    const factor = (259 * (contrast*255 + 255)) / (255 * (259 - contrast*255));
-
-    for (let i=0; i<d.length; i+=4) {
-      const r=d[i], g=d[i+1], b=d[i+2];
-      let y = 0.2126*r + 0.7152*g + 0.0722*b;
+    const factor = (259 * (contrast * 255 + 255)) / (255 * (259 - contrast * 255));
+    for (let i = 0; i < d.length; i += 4) {
+      let y = 0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2];
       y = factor * (y - 128) + 128;
       y = Math.max(0, Math.min(255, y));
-      d[i]=d[i+1]=d[i+2]=y;
+      d[i] = d[i+1] = d[i+2] = y;
     }
-    ctx.putImageData(img,0,0);
+    ctx.putImageData(img, 0, 0);
   }
 
-  function setCurrent(dataUrl, filename) {
+  function sharpness(ctx, w, h) {
+    const sw = 240, sh = Math.max(120, Math.round(sw * h / w));
+    const sx = Math.floor((w - sw) / 2), sy = Math.floor((h - sh) / 2);
+    const d = ctx.getImageData(sx, sy, sw, sh).data;
+    const stride = sw * 4;
+    let score = 0;
+    for (let y = 1; y < sh - 1; y += 2)
+      for (let x = 1; x < sw - 1; x += 2) {
+        const i = y * stride + x * 4;
+        const v  = 0.2126*d[i]   + 0.7152*d[i+1]   + 0.0722*d[i+2];
+        const vL = 0.2126*d[i-4] + 0.7152*d[i-3]   + 0.0722*d[i-2];
+        const vR = 0.2126*d[i+4] + 0.7152*d[i+5]   + 0.0722*d[i+6];
+        const vU = 0.2126*d[i-stride]   + 0.7152*d[i-stride+1] + 0.0722*d[i-stride+2];
+        const vD = 0.2126*d[i+stride]   + 0.7152*d[i+stride+1] + 0.0722*d[i+stride+2];
+        score += Math.abs(v-vL) + Math.abs(v-vR) + Math.abs(v-vU) + Math.abs(v-vD);
+      }
+    return score;
+  }
+
+  async function captureBest(n, mode) {
+    const w = video.videoWidth, h = video.videoHeight;
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let best = -Infinity, bestUrl = null;
+    for (let k = 0; k < n; k++) {
+      await new Promise(r => requestAnimationFrame(r));
+      ctx.drawImage(video, 0, 0, w, h);
+      const s = sharpness(ctx, w, h);
+      if (s > best) {
+        best = s;
+        if (mode === 'bw') applyBW(ctx, w, h);
+        bestUrl = canvas.toDataURL('image/png');
+      }
+    }
+    return bestUrl;
+  }
+
+  /* ── ユーティリティ ── */
+  const sanitize = s => (s||'').trim().replace(/[\\\/:*?"<>|]/g,'_').replace(/\s+/g,'_').slice(0,60);
+  function timestamp() {
+    const d = new Date(), p = n => String(n).padStart(2,'0');
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+  function flashOnce() {
+    flash.classList.add('on');
+    setTimeout(() => flash.classList.remove('on'), 140);
+  }
+
+  /* ── 撮影 ── */
+  async function takePhoto() {
+    if (!stream) return;
+    flashOnce();
+    shotBtn.disabled = true;
+    const n = parseInt(burstEl.value, 10) || 5;
+    const dataUrl = await captureBest(n, modeEl.value);
+    const t = sanitize(titleEl.value || 'memo');
+    const p = sanitize(pageEl.value || '');
+    const filename = `${timestamp()}_${t}${p ? '_'+p : ''}.png`;
+
     preview.src = dataUrl;
-    download.href = dataUrl;
-    download.download = filename;
-    download.style.display = 'inline-block';
-    download.textContent = `ダウンロード：${filename}`;
+    dlBtn.href = dataUrl;
+    dlBtn.download = filename;
+    dlBtn.textContent = `↓ ${filename}`;
+    dlBtn.style.display = 'inline-flex';
+
+    history.unshift({ dataUrl, filename });
+    if (history.length > MAX) history.pop();
+    renderHistory();
+    shotBtn.disabled = false;
   }
 
+  /* ── 履歴 ── */
   function renderHistory() {
     historyEl.innerHTML = '';
-
+    if (history.length === 0) {
+      historyEl.innerHTML = '<p class="hist-empty">まだ撮影がありません</p>';
+      syncActionBtns();
+      return;
+    }
     history.forEach((item, idx) => {
       const wrap = document.createElement('div');
       wrap.className = 'thumbwrap';
+      wrap.title = item.filename;
 
       const img = document.createElement('img');
       img.src = item.dataUrl;
-      img.title = item.filename;
-      img.onclick = () => setCurrent(item.dataUrl, item.filename);
+      img.alt = item.filename;
+      img.onclick = () => {
+        preview.src = item.dataUrl;
+        dlBtn.href = item.dataUrl;
+        dlBtn.download = item.filename;
+        dlBtn.textContent = `↓ ${item.filename}`;
+        dlBtn.style.display = 'inline-flex';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
 
       const del = document.createElement('button');
       del.className = 'del';
       del.type = 'button';
-      del.title = 'この1枚を削除';
+      del.title = '削除';
       del.textContent = '×';
-      del.onclick = (e) => {
+      del.onclick = e => {
         e.stopPropagation();
         history.splice(idx, 1);
         renderHistory();
-        setUIEnabled(!!stream);
       };
 
       wrap.appendChild(img);
       wrap.appendChild(del);
       historyEl.appendChild(wrap);
     });
-
-    setUIEnabled(!!stream);
+    syncActionBtns();
   }
 
-  function addToHistory(dataUrl, filename) {
-    history.unshift({ dataUrl, filename });
-    if (history.length > MAX_HISTORY) history.pop();
-    renderHistory();
+  /* ── ZIP保存 ── */
+  function toUint8(dataUrl) {
+    const b = atob(dataUrl.split(',')[1]);
+    const a = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+    return a;
   }
 
-  // ===== ブレ軽減（ベスト選抜）=====
-  function sharpnessScore(ctx, w, h) {
-    const sampleW = 240;
-    const sampleH = Math.max(120, Math.round(sampleW * (h / w)));
-    const sx = Math.max(0, Math.floor((w - sampleW) / 2));
-    const sy = Math.max(0, Math.floor((h - sampleH) / 2));
-
-    const img = ctx.getImageData(sx, sy, sampleW, sampleH);
-    const d = img.data;
-    const stride = sampleW * 4;
-
-    let score = 0;
-    for (let y = 1; y < sampleH - 1; y += 2) {
-      for (let x = 1; x < sampleW - 1; x += 2) {
-        const i = y * stride + x * 4;
-
-        const y0 = 0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2];
-        const yL = 0.2126*d[i-4] + 0.7152*d[i-3] + 0.0722*d[i-2];
-        const yR = 0.2126*d[i+4] + 0.7152*d[i+5] + 0.0722*d[i+6];
-        const yU = 0.2126*d[i-stride] + 0.7152*d[i-stride+1] + 0.0722*d[i-stride+2];
-        const yD = 0.2126*d[i+stride] + 0.7152*d[i+stride+1] + 0.0722*d[i+stride+2];
-
-        score += Math.abs(y0 - yL) + Math.abs(y0 - yR) + Math.abs(y0 - yU) + Math.abs(y0 - yD);
-      }
-    }
-    return score;
-  }
-
-  async function captureBestOfN(video, canvas, n = 5, mode = "bw") {
-    const w = video.videoWidth;
-    const h = video.videoHeight;
-
-    canvas.width = w;
-    canvas.height = h;
-
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-    let bestScore = -Infinity;
-    let bestDataUrl = null;
-
-    for (let k = 0; k < n; k++) {
-      // 操作ディレイは入れない。次フレームを拾うだけ（最短）
-      await new Promise(r => requestAnimationFrame(r));
-
-      ctx.drawImage(video, 0, 0, w, h);
-
-      const s = sharpnessScore(ctx, w, h);
-      if (s > bestScore) {
-        bestScore = s;
-
-        // ベスト候補だけ最終処理（白黒くっきり）
-        if (mode === "bw") {
-          applyBW(ctx, w, h);
-        }
-        bestDataUrl = canvas.toDataURL('image/png');
-      }
-    }
-    return bestDataUrl;
-  }
-
-  async function takePhoto() {
-    if (!stream) return;
-
-    flashOnce();
-
-    const n = parseInt(burstEl.value, 10) || 5;
-    const dataUrl = await captureBestOfN(video, canvas, n, modeEl.value);
-
-    const t = sanitize(titleEl.value || 'memo');
-    const p = sanitize(pageEl.value || '');
-    const name = `${timestamp()}_${t}${p ? '_' + p : ''}.png`;
-
-    setCurrent(dataUrl, name);
-    addToHistory(dataUrl, name);
-  }
-
-  // ===== ZIP保存 =====
-  function dataUrlToUint8Array(dataUrl) {
-    const base64 = dataUrl.split(',')[1];
-    const binary = atob(base64);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i=0; i<len; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  }
-
-  async function saveHistoryAsZip() {
-    if (history.length === 0) return;
-
-    if (!window.JSZip) {
-      alert('ZIP機能の読み込みに失敗しました（ネットワーク状況をご確認ください）。');
-      return;
-    }
-
+  async function saveZip() {
+    if (!window.JSZip || history.length === 0) return;
     zipBtn.disabled = true;
     zipBtn.textContent = 'ZIP作成中…';
-
     try {
       const zip = new JSZip();
       const t = sanitize(titleEl.value || 'memo');
       const folder = zip.folder(t || 'memo');
-
-      for (const item of history) {
-        folder.file(item.filename, dataUrlToUint8Array(item.dataUrl));
-      }
-
-      const blob = await zip.generateAsync({ type: "blob" });
-      const zipName = `${timestamp()}_${t || 'memo'}.zip`;
-
+      history.forEach(item => folder.file(item.filename, toUint8(item.dataUrl)));
+      const blob = await zip.generateAsync({ type: 'blob' });
       const a = document.createElement('a');
       const url = URL.createObjectURL(blob);
-      a.href = url;
-      a.download = zipName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      a.href = url; a.download = `${timestamp()}_${t||'memo'}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) {
-      console.error(e);
-      alert('ZIP保存に失敗しました。履歴枚数を減らすか、端末の空き容量をご確認ください。');
+    } catch(e) {
+      alert('ZIP保存に失敗しました。');
     } finally {
-      zipBtn.textContent = '履歴をZIP保存';
-      setUIEnabled(!!stream);
+      zipBtn.textContent = 'ZIP でまとめる';
+      syncActionBtns();
     }
   }
 
   function clearHistory() {
+    if (!confirm(`${history.length}枚の履歴をすべて削除しますか？`)) return;
     history.length = 0;
-    historyEl.innerHTML = '';
     preview.removeAttribute('src');
-    download.style.display = 'none';
-    setUIEnabled(!!stream);
+    dlBtn.style.display = 'none';
+    renderHistory();
   }
 
-  // ===== イベント =====
+  /* ── イベント ── */
   startBtn.addEventListener('click', startCamera);
   stopBtn.addEventListener('click', stopCamera);
   shotBtn.addEventListener('click', takePhoto);
-  zipBtn.addEventListener('click', saveHistoryAsZip);
+  zipBtn.addEventListener('click', saveZip);
   clearBtn.addEventListener('click', clearHistory);
   window.addEventListener('beforeunload', stopCamera);
 
-  setCamIndicator(false);
-  setUIEnabled(false);
+  /* ── 初期化 ── */
+  setCamState(false);
+  renderHistory();
 </script>
 </body>
 </html>
